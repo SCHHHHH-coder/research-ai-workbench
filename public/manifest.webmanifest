@@ -1,0 +1,17 @@
+{
+  "name": "研途 AI 工作台",
+  "short_name": "研途",
+  "description": "个人学习、科研、竞赛与训练管理工作台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#eef1ee",
+  "theme_color": "#17221d",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
