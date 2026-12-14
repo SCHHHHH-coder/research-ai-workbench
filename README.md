@@ -82,6 +82,14 @@ DEEPSEEK_MODEL=deepseek-chat
 
 登录同一个 Supabase 账号后，各设备会同步到同一份云端数据。
 
+### Netlify 部署
+
+项目也包含 `netlify.toml` 和 `netlify/functions`，已部署在：
+
+`https://research-ai-workbench-219.netlify.app`
+
+Netlify 版本包含静态页面、AI 计划接口、资讯接口和 Supabase 云同步，适合在 iPad 校外访问。
+
 ## 当前数据源
 
 - Nature RSS：每日科研资讯
