@@ -73,6 +73,8 @@ DEEPSEEK_MODEL=deepseek-chat
 
 项目包含 `render.yaml`，可部署到 Render Web Service：
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/SCHHHHH-coder/research-ai-workbench)
+
 1. 将项目加入 GitHub 仓库。
 2. 在 Render 创建 Blueprint 或 Web Service，连接该仓库。
 3. 使用 `npm install && npm run build` 构建，`npm start` 启动。
