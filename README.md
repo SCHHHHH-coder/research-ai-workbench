@@ -90,6 +90,18 @@ DEEPSEEK_MODEL=deepseek-chat
 
 Netlify 版本包含静态页面、AI 计划接口、资讯接口和 Supabase 云同步，适合在 iPad 校外访问。
 
+### 自动同步
+
+推送 `main` 分支后，Netlify 会通过 GitHub Webhook 自动构建并发布公网站点。
+
+本地修改可运行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\sync-workbench.ps1
+```
+
+脚本会依次执行构建、提交变更、推送到 GitHub。Netlify 收到推送后自动上线。
+
 ## 当前数据源
 
 - Nature RSS：每日科研资讯
