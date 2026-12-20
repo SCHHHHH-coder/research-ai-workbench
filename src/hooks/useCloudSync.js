@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
+import { mergeFeedState } from "../lib/feeds";
 
 const CONFIG_KEY = "research-workbench-supabase";
 const TABLE = "workbench_states";
@@ -88,7 +89,7 @@ function mergeState(current, remote) {
         ...remote.readingBlog?.suggestions,
       },
     },
-    feed: { ...current.feed, ...remote.feed },
+    feed: mergeFeedState(current.feed, remote.feed),
     settings: { ...current.settings, ...remote.settings },
   };
 }

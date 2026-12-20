@@ -10,6 +10,7 @@
     "check": "vite build"
   },
   "dependencies": {
+    "@netlify/blobs": "^11.1.15",
     "@supabase/supabase-js": "^2.120.0",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",

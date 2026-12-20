@@ -12,69 +12,6 @@ export function createId(prefix = "item") {
 
 const seedStart = offsetDate(1);
 
-const seedFeeds = [
-  {
-    id: "seed-news-1",
-    type: "news",
-    title: "让工具进入学习过程，而不只是停留在问答窗口",
-    source: "研途精选",
-    publishedAt: "本期",
-    summary:
-      "从目标设定、过程反馈到每周复盘，AI 工作流正在把零散对话变成可追踪的个人学习系统。",
-    tags: ["AI 工作流", "学习方法"],
-    url: "https://www.nature.com/nature.rss",
-    saved: false,
-  },
-  {
-    id: "seed-news-2",
-    type: "news",
-    title: "语言训练更适合被拆成可重复的短周期",
-    source: "备考观察",
-    publishedAt: "本期",
-    summary:
-      "听力、词汇和输出练习拆成 20 至 40 分钟的短时段，更容易保持连续反馈并降低启动成本。",
-    tags: ["英语", "雅思"],
-    url: "https://www.sciencedaily.com/rss/top/science.xml",
-    saved: false,
-  },
-  {
-    id: "seed-paper-1",
-    type: "paper",
-    title: "Generative AI and Self-Regulated Learning: A Process Perspective",
-    source: "arXiv · cs.HC",
-    publishedAt: "本周推荐",
-    summary:
-      "讨论生成式 AI 如何介入计划、监控和反思环节，为设计个人学习工作台提供了一个清晰的分析框架。",
-    tags: ["教育技术", "AI"],
-    url: "https://export.arxiv.org/",
-    saved: false,
-  },
-  {
-    id: "seed-paper-2",
-    type: "paper",
-    title: "Personal Informatics Dashboards for Sustained Knowledge Work",
-    source: "arXiv · cs.HC",
-    publishedAt: "本周推荐",
-    summary:
-      "从信息密度、任务回流和反馈频率三个方面评估个人仪表盘，适合作为工作台信息架构的参考。",
-    tags: ["人机交互", "个人知识管理"],
-    url: "https://export.arxiv.org/",
-    saved: false,
-  },
-  {
-    id: "seed-paper-3",
-    type: "paper",
-    title: "Retrieval-Augmented Research Recommendation with Sparse Interests",
-    source: "arXiv · cs.IR",
-    publishedAt: "本周推荐",
-    summary:
-      "利用稀疏研究兴趣和阅读反馈改进论文推荐，重点处理跨领域推荐中的噪声与冷启动问题。",
-    tags: ["推荐系统", "科研工具"],
-    url: "https://export.arxiv.org/",
-    saved: false,
-  },
-];
-
 export function createInitialData() {
   return {
     workspace: {
@@ -330,9 +267,12 @@ export function createInitialData() {
     ],
     feed: {
       interests: ["AI 工作流", "英语学习", "科研效率"],
-      items: seedFeeds,
+      items: [],
       refreshedAt: null,
       fallback: false,
+      partial: false,
+      stale: false,
+      sources: [],
     },
     plan: null,
     competitions: [BLUEBRIDGE_COMPETITION],

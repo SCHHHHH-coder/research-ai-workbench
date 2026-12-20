@@ -26,6 +26,7 @@ import {
 } from "./lib/date";
 import { useLocalStorage } from "./hooks/useLocalStorage";
 import { useCloudSync } from "./hooks/useCloudSync";
+import { applyFeedResult, isFeedFresh } from "./lib/feeds";
 import CloudSyncModal from "./components/CloudSyncModal";
 import Dashboard from "./views/Dashboard";
 import Tasks from "./views/Tasks";
@@ -76,6 +77,24 @@ export default function App() {
     mode: "local",
   });
   const cloud = useCloudSync(data, setData);
+
+  useEffect(() => {
+    if (isFeedFresh(data.feed.refreshedAt)) return undefined;
+
+    let cancelled = false;
+    fetch("/api/feeds")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((result) => {
+        if (!cancelled && result) {
+          setData((current) => applyFeedResult(current, result));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [setData]);
 
   const CurrentView = viewComponents[activeView] || Dashboard;
   const activeItem = navItems.find((item) => item.id === activeView) || navItems[0];

@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import { XMLParser } from "fast-xml-parser";
 import { createServer as createViteServer } from "vite";
+import { getLiveFeeds } from "./server/feeds-core.mjs";
 
 const app = express();
 const port = Number(process.env.PORT || 5173);
@@ -178,23 +179,20 @@ app.get("/api/status", (_request, response) => {
 });
 
 app.get("/api/feeds", async (_request, response) => {
-  const [news, papers] = await Promise.allSettled([fetchNews(), fetchPapers()]);
-  const liveNews = news.status === "fulfilled" ? news.value : [];
-  const livePapers = papers.status === "fulfilled" ? papers.value : [];
-  const newsItems =
-    liveNews.length >= 2 ? liveNews : [...liveNews, ...fallbackNews].slice(0, 4);
-  const paperItems =
-    livePapers.length >= 2 ? livePapers : [...livePapers, ...fallbackPapers].slice(0, 6);
-
-  response.json({
-    items: [...newsItems, ...paperItems],
-    refreshedAt: new Date().toISOString(),
-    fallback:
-      news.status === "rejected" ||
-      papers.status === "rejected" ||
-      liveNews.length < 2 ||
-      livePapers.length < 2,
-  });
+  try {
+    const feeds = await getLiveFeeds();
+    response.json({ ...feeds, stale: false });
+  } catch (error) {
+    response.status(200).json({
+      items: [],
+      refreshedAt: new Date().toISOString(),
+      fallback: true,
+      partial: true,
+      stale: false,
+      sources: [],
+      message: error.message,
+    });
+  }
 });
 
 function extractJson(content) {

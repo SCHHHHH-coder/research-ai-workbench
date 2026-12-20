@@ -104,6 +104,8 @@ powershell -ExecutionPolicy Bypass -File .\sync-workbench.ps1
 
 ## 当前数据源
 
-- Nature RSS：每日科研资讯
-- arXiv API：近期 `cs.HC`、`cs.AI`、`cs.CL` 论文
-- 外部数据源不可用时，页面使用内置备用推荐，保证工作台仍可使用
+- Nature 官方 RSS：科研资讯、新闻与观点文章。
+- OpenAlex：从 Nature Human Behaviour、Nature Machine Intelligence、Computers & Education、British Journal of Educational Technology、Journal of Computer Assisted Learning 等精选期刊抓取已发表论文，并明确标记“同行评审”。
+- arXiv 官方 API：近期 `cs.HC`、`cs.AI`、`cs.CL` 预印本，页面明确标记“预印本”，不会冒充同行评审论文。
+
+Netlify 定时函数 `daily-feeds` 每天 UTC 00:00（北京时间 08:00）抓取三个来源，并将当日结果写入 Netlify Blobs。页面优先读取当日缓存；手动刷新会强制重新抓取。若实时抓取失败，会显示上次缓存及更新时间并标记“缓存”，不会用静态示例冒充当日内容。

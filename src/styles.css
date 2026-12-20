@@ -2866,15 +2866,40 @@ p {
   background: #b5beb8;
 }
 
+.source-dot.error {
+  background: #c45a4a;
+}
+
 .source-row strong {
   display: block;
   font-size: 9px;
+}
+
+.source-row strong a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.source-row strong a:hover {
+  text-decoration: underline;
 }
 
 .source-row p {
   margin-top: 2px;
   color: var(--muted-2);
   font-size: 8px;
+  overflow-wrap: anywhere;
+}
+
+.source-row .source-message {
+  display: -webkit-box;
+  margin-top: 4px;
+  color: #9a5a45;
+  font-size: 7px;
+  line-height: 1.4;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .source-link {

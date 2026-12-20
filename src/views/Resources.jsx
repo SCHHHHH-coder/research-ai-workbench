@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import {
   ArrowUpRight,
   Bookmark,
   BookmarkCheck,
   BookOpen,
-  ExternalLink,
   Newspaper,
   Plus,
   RefreshCw,
@@ -14,6 +13,14 @@ import {
 } from "lucide-react";
 import { EmptyState, PageHeader, Pill, SectionTitle, StatBlock } from "../components/ui";
 import { formatShortDate, formatShortDateTime } from "../lib/date";
+import { applyFeedResult, DEFAULT_FEED_SOURCES } from "../lib/feeds";
+
+const SOURCE_STATUS = {
+  ok: { dot: "active", label: (source) => `在线 · ${source.count || 0}`, tone: "teal" },
+  stale: { dot: "standby", label: (source) => `缓存 · ${source.count || 0}`, tone: "orange" },
+  error: { dot: "error", label: () => "异常", tone: "orange" },
+  pending: { dot: "standby", label: () => "等待", tone: "neutral" },
+};
 
 export default function Resources({ data, setData }) {
   const [tab, setTab] = useState("all");
@@ -21,60 +28,49 @@ export default function Resources({ data, setData }) {
   const [message, setMessage] = useState("");
   const [interest, setInterest] = useState("");
 
-  const items = data.feed.items;
-  const paperCount = items.filter((item) => item.type === "paper").length;
-  const newsCount = items.filter((item) => item.type === "news").length;
+  const items = data.feed.items || [];
+  const dailyItems = items.filter((item) => !item.archived);
+  const sources = data.feed.sources?.length
+    ? data.feed.sources
+    : DEFAULT_FEED_SOURCES;
+  const paperCount = dailyItems.filter((item) => item.type === "paper").length;
+  const newsCount = dailyItems.filter((item) => item.type === "news").length;
   const savedCount = items.filter((item) => item.saved).length;
 
-  const shownItems = useMemo(() => {
-    if (tab === "saved") return items.filter((item) => item.saved);
-    if (tab === "news") return items.filter((item) => item.type === "news");
-    if (tab === "paper") return items.filter((item) => item.type === "paper");
-    return items;
-  }, [items, tab]);
+  const shownItems =
+    tab === "saved"
+      ? items.filter((item) => item.saved)
+      : tab === "news"
+        ? dailyItems.filter((item) => item.type === "news")
+        : tab === "paper"
+          ? dailyItems.filter((item) => item.type === "paper")
+          : dailyItems;
 
   async function refreshFeeds() {
     setLoading(true);
     setMessage("");
     try {
-      const response = await fetch("/api/feeds");
+      const response = await fetch("/api/feeds?force=1", { cache: "no-store" });
       if (!response.ok) throw new Error(`刷新失败：${response.status}`);
       const result = await response.json();
-      setData((current) => {
-        const savedMap = new Map(
-          current.feed.items
-            .filter((item) => item.saved)
-            .map((item) => [item.title, item.saved]),
+      setData((current) => applyFeedResult(current, result));
+      if (result.stale) {
+        setMessage(
+          `本次实时抓取失败，当前显示 ${formatShortDateTime(result.refreshedAt)} 的上次缓存。`,
         );
-        return {
-          ...current,
-          feed: {
-            ...current.feed,
-            items: result.items.map((item) => ({
-              ...item,
-              saved: savedMap.get(item.title) || false,
-            })),
-            refreshedAt: result.refreshedAt,
-            fallback: result.fallback,
-          },
-        };
-      });
-      setMessage(result.fallback ? "部分数据源暂时不可用，已保留可读的备用推荐。" : "资讯与论文已刷新。");
+      } else if (result.fallback || !result.items?.length) {
+        setMessage("本次没有获取到可用的今日内容，请稍后重试。");
+      } else if (result.partial) {
+        setMessage("部分数据源暂时不可用，已显示其余可靠来源的今日内容。");
+      } else {
+        setMessage("今日权威来源已更新。");
+      }
     } catch (error) {
       setMessage(`${error.message}，当前内容保持不变。`);
     } finally {
       setLoading(false);
     }
   }
-
-  useEffect(() => {
-    const lastRefresh = data.feed.refreshedAt
-      ? new Date(data.feed.refreshedAt).getTime()
-      : 0;
-    if (!lastRefresh || Date.now() - lastRefresh > 12 * 60 * 60 * 1000) {
-      refreshFeeds();
-    }
-  }, []);
 
   function toggleSaved(id) {
     setData((current) => ({
@@ -112,12 +108,21 @@ export default function Resources({ data, setData }) {
     }));
   }
 
+  const automaticMessage = data.feed.stale
+    ? `本次实时抓取失败，当前显示 ${formatShortDateTime(data.feed.refreshedAt)} 的上次缓存。`
+    : data.feed.fallback
+      ? "当前没有获取到可用的今日内容，请稍后手动刷新。"
+      : data.feed.partial
+        ? "部分数据源暂时不可用，已显示其余可靠来源的今日内容。"
+        : "";
+  const statusMessage = message || automaticMessage;
+
   return (
     <div className="view">
       <PageHeader
         eyebrow="DAILY INPUT"
         title="资讯与论文推荐"
-        description="每天只保留少量高质量输入。保存感兴趣的内容，周计划会提醒你安排精读。"
+        description="数据来自 Nature 官方 RSS、OpenAlex 精选权威期刊和 arXiv 官方 API；arXiv 条目会明确标为预印本。"
         actions={
           <button
             className="button button-primary"
@@ -135,21 +140,21 @@ export default function Resources({ data, setData }) {
         <StatBlock
           label="每日资讯"
           value={`${newsCount} 条`}
-          hint="来自公开研究资讯源"
+          hint="Nature 官方 RSS"
           icon={Newspaper}
           accent="teal"
         />
         <StatBlock
           label="论文推荐"
           value={`${paperCount} 篇`}
-          hint="按近期提交时间抓取"
+          hint="精选期刊 + arXiv 预印本"
           icon={BookOpen}
           accent="blue"
         />
         <StatBlock
           label="已收藏"
           value={`${savedCount} 条`}
-          hint="收藏后会进入阅读提醒"
+          hint="收藏会跨日保留并同步"
           icon={BookmarkCheck}
           accent="orange"
         />
@@ -161,8 +166,8 @@ export default function Resources({ data, setData }) {
             title="每日精选"
             description={
               data.feed.refreshedAt
-                ? `更新于 ${formatShortDateTime(data.feed.refreshedAt)}`
-                : "尚未刷新"
+                ? `最近更新：${formatShortDateTime(data.feed.refreshedAt)}${data.feed.stale ? "（缓存）" : ""} · 每日北京时间 08:00 自动更新`
+                : "每日北京时间 08:00 自动更新，首次使用会立即抓取"
             }
             action={
               <div className="segmented-control compact">
@@ -184,7 +189,7 @@ export default function Resources({ data, setData }) {
               </div>
             }
           />
-          {message ? <div className="inline-message">{message}</div> : null}
+          {statusMessage ? <div className="inline-message">{statusMessage}</div> : null}
 
           {shownItems.length ? (
             <div className="feed-list">
@@ -196,7 +201,11 @@ export default function Resources({ data, setData }) {
                   <div className="feed-content">
                     <div className="feed-meta">
                       <Pill tone={item.type === "paper" ? "blue" : "teal"}>
-                        {item.type === "paper" ? "论文" : "资讯"}
+                        {item.type === "paper"
+                          ? item.tags?.includes("预印本")
+                            ? "预印本"
+                            : "同行评审"
+                          : "资讯"}
                       </Pill>
                       <span>{item.source}</span>
                       <span>{formatShortDate(item.publishedAt)}</span>
@@ -268,45 +277,37 @@ export default function Resources({ data, setData }) {
 
           <section className="panel source-panel">
             <SectionTitle title="数据源" action={<Rss size={18} className="section-icon teal" />} />
-            <div className="source-row">
-              <span className="source-dot active" />
-              <div>
-                <strong>Nature RSS</strong>
-                <p>科研与国际资讯</p>
-              </div>
-              <Pill tone="teal">在线</Pill>
-            </div>
-            <div className="source-row">
-              <span className="source-dot active" />
-              <div>
-                <strong>arXiv API</strong>
-                <p>cs.AI · cs.CL · cs.HC</p>
-              </div>
-              <Pill tone="blue">在线</Pill>
-            </div>
-            <div className="source-row">
-              <span className="source-dot standby" />
-              <div>
-                <strong>个性化检索</strong>
-                <p>等待进一步配置</p>
-              </div>
-              <Pill tone="neutral">待定</Pill>
-            </div>
-            <a
-              className="source-link"
-              href="https://export.arxiv.org/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              打开 arXiv <ExternalLink size={14} />
-            </a>
+            {sources.map((source) => {
+              const status = SOURCE_STATUS[source.status] || SOURCE_STATUS.pending;
+              return (
+                <div
+                  className="source-row"
+                  key={source.id || source.name}
+                  title={source.message || source.description}
+                >
+                  <span className={`source-dot ${status.dot}`} />
+                  <div>
+                    <strong>
+                      <a href={source.url} target="_blank" rel="noreferrer">
+                        {source.name}
+                      </a>
+                    </strong>
+                    <p>{source.description}</p>
+                    {source.message ? (
+                      <p className="source-message">{source.message}</p>
+                    ) : null}
+                  </div>
+                  <Pill tone={status.tone}>{status.label(source)}</Pill>
+                </div>
+              );
+            })}
           </section>
 
           <section className="panel ai-source-note">
             <Sparkles size={20} />
             <div>
-              <strong>自动刷新</strong>
-              <p>工作台会在打开页面时检查推荐更新，并在 12 小时后重新抓取。</p>
+              <strong>每日自动更新</strong>
+              <p>Netlify 每天北京时间 08:00 自动抓取并保存当日缓存；手动刷新会立即重新抓取真实来源。</p>
             </div>
           </section>
         </aside>
