@@ -44,8 +44,14 @@ export default function Dashboard({ data, setData, goTo }) {
       const priority = { high: 0, medium: 1, low: 2 };
       return priority[a.priority] - priority[b.priority] || a.time.localeCompare(b.time);
     });
-  const doneToday = todayTasks.filter((task) => task.done).length;
-  const todayRate = todayTasks.length ? Math.round((doneToday / todayTasks.length) * 100) : 0;
+  const readingPlansToday = (data.readingBlog?.plans || []).filter(
+    (plan) => plan.date === activeDate,
+  );
+  const doneToday =
+    todayTasks.filter((task) => task.done).length +
+    readingPlansToday.filter((plan) => plan.done).length;
+  const totalToday = todayTasks.length + readingPlansToday.length;
+  const todayRate = totalToday ? Math.round((doneToday / totalToday) * 100) : 0;
   const activeExam = data.exams[data.exams.active === "IELTS" ? "ielts" : "cet6"];
   const speakingGoal = Number(data.english.speakingDailyMinutes || 15);
   const readingGoal = Number(data.english.readingDailyArticles || 1);
@@ -64,7 +70,9 @@ export default function Dashboard({ data, setData, goTo }) {
       ? Math.round((Number(activeExam.current) / Number(activeExam.target)) * 100)
       : 0,
   );
-  const nextUnfinished = todayTasks.find((task) => !task.done);
+  const nextUnfinished =
+    todayTasks.find((task) => !task.done) ||
+    readingPlansToday.find((plan) => !plan.done);
   const localPlan = data.plan || buildLocalPlan(data);
   const savedItems = data.feed.items.filter((item) => item.saved);
   const trainingToday = getTrainingPlanDay(activeDate);
@@ -75,6 +83,24 @@ export default function Dashboard({ data, setData, goTo }) {
       tasks: current.tasks.map((task) =>
         task.id === taskId ? { ...task, done: !task.done } : task,
       ),
+    }));
+  }
+
+  function toggleReadingPlan(planId) {
+    setData((current) => ({
+      ...current,
+      readingBlog: {
+        ...current.readingBlog,
+        plans: (current.readingBlog?.plans || []).map((plan) =>
+          plan.id === planId
+            ? {
+                ...plan,
+                done: !plan.done,
+                completedAt: plan.done ? null : Date.now(),
+              }
+            : plan,
+        ),
+      },
     }));
   }
 
@@ -109,7 +135,7 @@ export default function Dashboard({ data, setData, goTo }) {
       <section className="stat-strip">
         <StatBlock
           label={`${dayLabel}完成`}
-          value={`${doneToday}/${todayTasks.length}`}
+          value={`${doneToday}/${totalToday}`}
           hint={`${todayRate}% 的${dayLabel}节奏`}
           icon={Check}
           accent="teal"
@@ -175,6 +201,54 @@ export default function Dashboard({ data, setData, goTo }) {
                 <Pill tone={categoryTone[task.category] || "neutral"}>{task.category}</Pill>
               </div>
             ))}
+          </div>
+          <div className="dashboard-reading-block">
+            <div className="dashboard-reading-head">
+              <div>
+                <BookOpen size={15} />
+                <strong>阅读与博客计划</strong>
+                <span>
+                  {readingPlansToday.filter((plan) => plan.done).length}/
+                  {readingPlansToday.length}
+                </span>
+              </div>
+              <button className="text-button" type="button" onClick={() => goTo("reading")}>
+                管理计划 <ArrowRight size={14} />
+              </button>
+            </div>
+            {readingPlansToday.length ? (
+              <div className="dashboard-reading-list">
+                {readingPlansToday.map((plan) => (
+                  <div
+                    className={`dashboard-task dashboard-reading-task ${plan.done ? "is-done" : ""}`}
+                    key={plan.id}
+                  >
+                    <button
+                      className={`check-button ${plan.done ? "checked" : ""}`}
+                      type="button"
+                      onClick={() => toggleReadingPlan(plan.id)}
+                      aria-label={plan.done ? "标记为未完成" : "标记为完成"}
+                    >
+                      {plan.done ? <Check size={14} /> : <Circle size={14} />}
+                    </button>
+                    <div className="dashboard-task-copy">
+                      <div className="dashboard-task-title">{plan.title}</div>
+                      <div className="dashboard-task-meta">
+                        <span>{plan.type === "reading" ? "阅读" : "博客"}</span>
+                        {plan.note ? <span>{plan.note}</span> : null}
+                      </div>
+                    </div>
+                    <Pill tone={plan.type === "reading" ? "teal" : "blue"}>
+                      {plan.type === "reading" ? "阅读" : "博客"}
+                    </Pill>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="dashboard-reading-empty">
+                还没有今天要看的书或博客，可在“阅读与博客”中添加。
+              </div>
+            )}
           </div>
           <div className="today-footer">
             <div>
