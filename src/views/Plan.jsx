@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -11,10 +11,11 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import { PageHeader, Pill, SectionTitle } from "../components/ui";
+import { Modal, PageHeader, Pill, SectionTitle } from "../components/ui";
 import { createId } from "../lib/data";
-import { addDays, startOfNextWeek, toISODate } from "../lib/date";
+import { addDays, fromISODate, startOfNextWeek, toISODate } from "../lib/date";
 import { buildLocalPlan, calculateMetrics } from "../lib/planner";
+import { getTrackedWorkItems } from "../lib/workItems";
 
 const dayOffsets = {
   周一: 0,
@@ -27,6 +28,7 @@ const dayOffsets = {
 };
 
 function inferCategory(task) {
+  if (/竞赛|蓝桥杯|备赛/.test(task)) return "竞赛";
   if (/英语|雅思|四级|六级|听力|阅读|口语|词汇/.test(task)) return "英语";
   if (/运动|跑|力量|拉伸|步行|骑行|游泳|上肢|腿日|臀推|腿举/.test(task)) return "运动";
   if (/复盘|总结/.test(task)) return "复盘";
@@ -39,6 +41,31 @@ export default function Plan({ data, setData }) {
   const metrics = calculateMetrics(data);
   const [generating, setGenerating] = useState(false);
   const [message, setMessage] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const planWeekStart = plan.weekOf || localPlan.weekOf;
+  const planRows = plan.week.flatMap((day, dayIndex) =>
+    day.tasks.map((title, taskIndex) => ({
+      key: `${day.day}-${taskIndex}-${title}`,
+      day: day.day,
+      dayIndex,
+      taskIndex,
+      title,
+      date: toISODate(addDays(fromISODate(planWeekStart), dayOffsets[day.day] ?? dayIndex)),
+    })),
+  );
+  const importedKeys = new Set(plan.importedTaskKeys || []);
+  const availableRows = planRows.filter(
+    (row) =>
+      !importedKeys.has(row.key) &&
+      !data.tasks.some(
+        (task) => task.date === row.date && task.title.trim() === row.title.trim(),
+      ),
+  );
+  const [selectedImportKeys, setSelectedImportKeys] = useState([]);
+
+  useEffect(() => {
+    setSelectedImportKeys(availableRows.map((row) => row.key));
+  }, [plan.generatedAt, planWeekStart, plan.week]);
 
   async function generatePlan() {
     setGenerating(true);
@@ -52,10 +79,32 @@ export default function Plan({ data, setData }) {
           activeExam: data.exams.planningEnabled ? data.exams.active : null,
           examPlanningEnabled: data.exams.planningEnabled,
           metrics,
-          unfinishedTasks: data.tasks
+          unfinishedTasks: getTrackedWorkItems(data)
             .filter((task) => !task.done)
             .slice(0, 8)
             .map((task) => ({ title: task.title, category: task.category })),
+          competitions: (data.competitions || [])
+            .filter((competition) => competition.status !== "已结束")
+            .slice(0, 5)
+            .map((competition) => ({
+              name: competition.name,
+              shortName: competition.shortName,
+              status: competition.status,
+              competitionDate: competition.competitionDate,
+              target: competition.target,
+              plan: competition.plan
+                ? {
+                    title: competition.plan.title,
+                    startDate: competition.plan.startDate,
+                    endDate: competition.plan.endDate,
+                    weeks: competition.plan.weeks?.map(({ dates, title, output }) => ({
+                      dates,
+                      title,
+                      output,
+                    })),
+                  }
+                : null,
+            })),
           recentReviews: data.reviews.slice(0, 5),
           interests: data.feed.interests,
           weeklyGoals: {
@@ -99,38 +148,48 @@ export default function Plan({ data, setData }) {
   }
 
   function importPlanToTasks() {
-    if (plan.importedAt) return;
-    const start = startOfNextWeek();
+    const selected = new Set(selectedImportKeys);
+    const rows = availableRows.filter((row) => selected.has(row.key));
+    if (!rows.length) return;
     const imported = [];
-    plan.week.forEach((day) => {
-      const offset = dayOffsets[day.day] ?? 0;
-      const date = toISODate(addDays(start, offset));
-      day.tasks.slice(0, 2).forEach((title, index) => {
-        imported.push({
-          id: createId("planned-task"),
-          title,
-          category: inferCategory(title),
-          time: index === 0 ? "09:00" : "19:30",
-          estimate: index === 0 ? 60 : 30,
-          priority: index === 0 ? "high" : "medium",
-          date,
-          done: false,
-          createdAt: Date.now(),
-          fromPlan: true,
-        });
+    rows.forEach((row) => {
+      imported.push({
+        id: createId("planned-task"),
+        title: row.title,
+        category: inferCategory(row.title),
+        time: row.taskIndex === 0 ? "09:00" : row.taskIndex === 1 ? "14:00" : "19:30",
+        estimate: row.taskIndex === 0 ? 45 : 30,
+        priority: row.taskIndex === 0 ? "high" : "medium",
+        date: row.date,
+        done: false,
+        createdAt: Date.now(),
+        fromPlan: true,
       });
     });
+    const nextImportedKeys = [...new Set([...(plan.importedTaskKeys || []), ...rows.map((row) => row.key)])];
+    const allImported = planRows.every(
+      (row) =>
+        nextImportedKeys.includes(row.key) ||
+        data.tasks.some(
+          (task) => task.date === row.date && task.title.trim() === row.title.trim(),
+        ),
+    );
     setData((current) => ({
       ...current,
       tasks: [...imported, ...current.tasks],
-      plan: { ...plan, importedAt: new Date().toISOString() },
+      plan: {
+        ...plan,
+        importedTaskKeys: nextImportedKeys,
+        importedAt: allImported ? new Date().toISOString() : null,
+      },
     }));
-    setMessage(`已把 ${imported.length} 项计划任务加入下周待办。`);
+    setImportOpen(false);
+    setMessage(`已把 ${imported.length} 项所选任务加入 ${planWeekStart} 起始的计划周。`);
   }
 
   const dateLabels = plan.week.map((day) => {
     const offset = dayOffsets[day.day] ?? 0;
-    const date = addDays(startOfNextWeek(), offset);
+    const date = addDays(fromISODate(planWeekStart), offset);
     return `${date.getMonth() + 1}/${date.getDate()}`;
   });
 
@@ -201,16 +260,19 @@ export default function Plan({ data, setData }) {
       <section className="panel schedule-panel">
         <SectionTitle
           title="一周安排"
-          description="每天只安排两个核心动作，保留临时调整空间。"
+          description="按固定日期查看任务，并选择要加入每日待办的项目。"
           action={
             <button
               className="button button-secondary"
               type="button"
-              onClick={importPlanToTasks}
-              disabled={Boolean(plan.importedAt)}
+              onClick={() => {
+                setSelectedImportKeys(availableRows.map((row) => row.key));
+                setImportOpen(true);
+              }}
+              disabled={!availableRows.length}
             >
               <CalendarPlus size={17} />
-              {plan.importedAt ? "已加入待办" : "加入下周待办"}
+              {availableRows.length ? `选择任务加入待办（${availableRows.length}）` : "计划任务已加入待办"}
             </button>
           }
         />
@@ -268,6 +330,50 @@ export default function Plan({ data, setData }) {
           </button>
         </section>
       </div>
+
+      <Modal
+        open={importOpen}
+        title="选择要加入的计划任务"
+        description={`任务日期固定为 ${planWeekStart} 起始的这一周；已在相同日期存在的同名任务会跳过。`}
+        onClose={() => setImportOpen(false)}
+        footer={
+          <>
+            <button className="button button-secondary" type="button" onClick={() => setImportOpen(false)}>
+              取消
+            </button>
+            <button
+              className="button button-primary"
+              type="button"
+              onClick={importPlanToTasks}
+              disabled={!selectedImportKeys.length}
+            >
+              <CalendarPlus size={16} /> 加入所选任务（{selectedImportKeys.length}）
+            </button>
+          </>
+        }
+      >
+        <div className="plan-import-list">
+          {availableRows.map((row) => (
+            <label className="plan-import-row" key={row.key}>
+              <input
+                type="checkbox"
+                checked={selectedImportKeys.includes(row.key)}
+                onChange={(event) =>
+                  setSelectedImportKeys((current) =>
+                    event.target.checked
+                      ? [...current, row.key]
+                      : current.filter((key) => key !== row.key),
+                  )
+                }
+              />
+              <span>
+                <strong>{row.title}</strong>
+                <small>{row.date} · {row.day}</small>
+              </span>
+            </label>
+          ))}
+        </div>
+      </Modal>
     </div>
   );
 }

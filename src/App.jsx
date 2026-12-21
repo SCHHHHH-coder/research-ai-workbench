@@ -278,7 +278,11 @@ export default function App() {
                 {cloud.user
                   ? cloud.status === "syncing"
                     ? "同步中"
-                    : "云端已连接"
+                    : cloud.status === "conflict"
+                      ? "数据冲突"
+                      : cloud.status === "error" || cloud.status === "offline"
+                        ? "同步异常"
+                        : "云端已连接"
                   : cloud.configured
                     ? "登录云同步"
                     : "开启云同步"}
@@ -442,6 +446,8 @@ export default function App() {
         open={cloudOpen}
         onClose={() => setCloudOpen(false)}
         cloud={cloud}
+        data={data}
+        setData={setData}
       />
     </div>
   );

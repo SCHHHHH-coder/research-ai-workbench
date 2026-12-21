@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { mergeFeedState } from "../lib/feeds";
+import { mergeThreeWay } from "../lib/syncMerge";
 
 const CONFIG_KEY = "research-workbench-supabase";
 const TABLE = "workbench_states";
@@ -94,19 +95,30 @@ function mergeState(current, remote) {
   };
 }
 
-async function uploadState(client, userId, state) {
+async function readRemoteState(client, userId) {
   const { data, error } = await client
     .from(TABLE)
-    .upsert(
-      {
-        user_id: userId,
-        data: state,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "user_id" },
-    )
+    .select("data, revision, updated_at")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+async function writeRemoteState(client, userId, state, expectedRevision) {
+  let query = client.from(TABLE);
+  if (expectedRevision == null) {
+    query = query.insert({ user_id: userId, data: state });
+  } else {
+    query = query
+      .update({ data: state })
+      .eq("user_id", userId)
+      .eq("revision", expectedRevision);
+  }
+  const { data, error } = await query
     .select("revision, updated_at")
-    .single();
+    .maybeSingle();
+  if (error?.code === "23505") return null;
   if (error) throw error;
   return data;
 }
@@ -119,13 +131,131 @@ export function useCloudSync(data, setData) {
   const [message, setMessage] = useState("");
   const [lastSynced, setLastSynced] = useState("");
   const [remoteReady, setRemoteReady] = useState(false);
+  const [pendingConflict, setPendingConflict] = useState(null);
   const skipUploadRef = useRef(false);
   const uploadTimerRef = useRef(null);
   const latestDataRef = useRef(data);
+  const baseDataRef = useRef(null);
+  const remoteRevisionRef = useRef(null);
+  const pendingConflictRef = useRef(null);
+  const syncInFlightRef = useRef(false);
+  const queuedRemoteRef = useRef(null);
 
   useEffect(() => {
     latestDataRef.current = data;
   }, [data]);
+
+  function mergeRemoteRow(remote) {
+    if (!remote?.data) return;
+    const merged = mergeThreeWay(
+      baseDataRef.current || remote.data,
+      latestDataRef.current,
+      remote.data,
+      "local",
+    );
+    if (merged.conflicts.length) {
+      const conflict = {
+        base: baseDataRef.current || remote.data,
+        local: latestDataRef.current,
+        remote,
+        paths: merged.conflicts,
+      };
+      pendingConflictRef.current = conflict;
+      setPendingConflict(conflict);
+      setStatus("conflict");
+      setMessage("另一台设备修改了相同内容，请选择要保留的版本。");
+      return;
+    }
+    baseDataRef.current = remote.data;
+    remoteRevisionRef.current = remote.revision;
+    latestDataRef.current = merged.value;
+    const unchanged = JSON.stringify(merged.value) === JSON.stringify(remote.data);
+    skipUploadRef.current = unchanged;
+    setData(merged.value);
+    setLastSynced(remote.updated_at || new Date().toISOString());
+    setStatus(unchanged ? "synced" : "syncing");
+    setMessage(
+      unchanged
+        ? "已收到其他设备的更新。"
+        : "已收到其他设备的更新，正在合并本机修改。",
+    );
+  }
+
+  async function syncSnapshot(snapshot) {
+    if (!client || !user || syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
+    setStatus("syncing");
+    try {
+      let outgoing = snapshot;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const saved = await writeRemoteState(
+          client,
+          user.id,
+          outgoing,
+          remoteRevisionRef.current,
+        );
+        if (saved) {
+          remoteRevisionRef.current = saved.revision;
+          baseDataRef.current = outgoing;
+          setLastSynced(saved.updated_at || new Date().toISOString());
+          setStatus("synced");
+          setMessage("已同步到云端。");
+
+          if (JSON.stringify(latestDataRef.current) !== JSON.stringify(outgoing)) {
+            const rebased = mergeThreeWay(
+              outgoing,
+              latestDataRef.current,
+              outgoing,
+              "local",
+            ).value;
+            latestDataRef.current = rebased;
+            setData(rebased);
+          }
+          return;
+        }
+
+        const remote = await readRemoteState(client, user.id);
+        if (!remote?.data) {
+          remoteRevisionRef.current = null;
+          baseDataRef.current = null;
+          continue;
+        }
+        const base = baseDataRef.current || remote.data;
+        const merged = mergeThreeWay(base, outgoing, remote.data, "local");
+        if (merged.conflicts.length) {
+          const conflict = {
+            base,
+            local: latestDataRef.current,
+            remote,
+            paths: merged.conflicts,
+          };
+          pendingConflictRef.current = conflict;
+          setPendingConflict(conflict);
+          setStatus("conflict");
+          setMessage("检测到两台设备同时修改了相同内容，请选择要保留的版本。");
+          return;
+        }
+
+        outgoing = merged.value;
+        baseDataRef.current = remote.data;
+        remoteRevisionRef.current = remote.revision;
+      }
+      throw new Error("云端连续发生更新，请点“立即拉取云端数据”后重试。");
+    } catch (error) {
+      setStatus(navigator.onLine === false ? "offline" : "error");
+      setMessage(`同步失败：${error.message}`);
+    } finally {
+      syncInFlightRef.current = false;
+      const queued = queuedRemoteRef.current;
+      queuedRemoteRef.current = null;
+      if (
+        queued &&
+        Number(queued.revision || 0) > Number(remoteRevisionRef.current || 0)
+      ) {
+        mergeRemoteRow(queued);
+      }
+    }
+  }
 
   useEffect(() => {
     if (!config?.url || !config?.anonKey) {
@@ -166,6 +296,13 @@ export function useCloudSync(data, setData) {
       if (!active) return;
       setUser(session?.user || null);
       setStatus(session?.user ? "syncing" : "signedOut");
+      if (!session?.user) {
+        baseDataRef.current = null;
+        remoteRevisionRef.current = null;
+        pendingConflictRef.current = null;
+        queuedRemoteRef.current = null;
+        setPendingConflict(null);
+      }
     });
 
     return () => {
@@ -185,34 +322,51 @@ export function useCloudSync(data, setData) {
     setStatus("syncing");
 
     async function loadRemote() {
-      const { data: row, error } = await client
-        .from(TABLE)
-        .select("data, revision, updated_at")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      if (cancelled) return;
-      if (error) {
-        setStatus("error");
-        setMessage(error.message);
+      let row;
+      try {
+        row = await readRemoteState(client, user.id);
+      } catch (error) {
+        if (cancelled) return;
+        setStatus(navigator.onLine === false ? "offline" : "error");
+        setMessage(`读取云端数据失败：${error.message}`);
         return;
       }
+      if (cancelled) return;
 
       if (row?.data) {
-        skipUploadRef.current = true;
-        setData((current) => mergeState(current, row.data));
+        baseDataRef.current = row.data;
+        remoteRevisionRef.current = row.revision;
+        const merged = mergeState(latestDataRef.current, row.data);
+        skipUploadRef.current = JSON.stringify(merged) === JSON.stringify(row.data);
+        latestDataRef.current = merged;
+        setData(merged);
         setLastSynced(row.updated_at || new Date().toISOString());
       } else {
         try {
-          const uploaded = await uploadState(
-            client,
-            user.id,
-            latestDataRef.current,
-          );
-          setLastSynced(uploaded.updated_at);
+          const initial = latestDataRef.current;
+          const uploaded = await writeRemoteState(client, user.id, initial, null);
+          if (!uploaded) {
+            const appeared = await readRemoteState(client, user.id);
+            if (appeared?.data) {
+              baseDataRef.current = appeared.data;
+              remoteRevisionRef.current = appeared.revision;
+              const merged = mergeState(latestDataRef.current, appeared.data);
+              skipUploadRef.current =
+                JSON.stringify(merged) === JSON.stringify(appeared.data);
+              latestDataRef.current = merged;
+              setData(merged);
+              setLastSynced(appeared.updated_at || new Date().toISOString());
+            }
+          } else {
+            baseDataRef.current = initial;
+            remoteRevisionRef.current = uploaded.revision;
+            skipUploadRef.current = true;
+            setLastSynced(uploaded.updated_at || new Date().toISOString());
+          }
         } catch (uploadError) {
           if (!cancelled) {
-            setStatus("error");
-            setMessage(uploadError.message);
+            setStatus(navigator.onLine === false ? "offline" : "error");
+            setMessage(`首次上传失败：${uploadError.message}`);
             return;
           }
         }
@@ -239,10 +393,19 @@ export function useCloudSync(data, setData) {
         },
         (payload) => {
           if (payload.new?.data) {
-            skipUploadRef.current = true;
-            setData((current) => mergeState(current, payload.new.data));
-            setLastSynced(payload.new.updated_at || new Date().toISOString());
-            setStatus("synced");
+            if (syncInFlightRef.current) {
+              if (
+                !queuedRemoteRef.current ||
+                Number(payload.new.revision || 0) >
+                  Number(queuedRemoteRef.current.revision || 0)
+              ) {
+                queuedRemoteRef.current = payload.new;
+              }
+              return;
+            }
+            if (Number(payload.new.revision || 0) > Number(remoteRevisionRef.current || 0)) {
+              mergeRemoteRow(payload.new);
+            }
           }
         },
       )
@@ -255,7 +418,7 @@ export function useCloudSync(data, setData) {
   }, [client, setData, user]);
 
   useEffect(() => {
-    if (!client || !user || !remoteReady) return undefined;
+    if (!client || !user || !remoteReady || pendingConflict) return undefined;
     if (skipUploadRef.current) {
       skipUploadRef.current = false;
       return undefined;
@@ -264,23 +427,31 @@ export function useCloudSync(data, setData) {
     window.clearTimeout(uploadTimerRef.current);
     setStatus("syncing");
     uploadTimerRef.current = window.setTimeout(async () => {
-      try {
-        const uploaded = await uploadState(
-          client,
-          user.id,
-          latestDataRef.current,
-        );
-        setLastSynced(uploaded.updated_at);
-        setStatus("synced");
-        setMessage("已同步到云端。");
-      } catch (error) {
-        setStatus("error");
-        setMessage(error.message);
-      }
+      await syncSnapshot(latestDataRef.current);
     }, 900);
 
     return () => window.clearTimeout(uploadTimerRef.current);
-  }, [client, data, remoteReady, setData, user]);
+  }, [client, data, pendingConflict, remoteReady, setData, user]);
+
+  useEffect(() => {
+    function handleOffline() {
+      if (user) {
+        setStatus("offline");
+        setMessage("当前网络不可用，修改仍保存在本机；联网后会继续同步。");
+      }
+    }
+    function handleOnline() {
+      if (user && remoteReady && !pendingConflictRef.current) {
+        void pullNow();
+      }
+    }
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [user, remoteReady]);
 
   function saveConfig(next) {
     const normalized = {
@@ -300,6 +471,11 @@ export function useCloudSync(data, setData) {
     setRemoteReady(false);
     setStatus("disabled");
     setMessage("");
+    pendingConflictRef.current = null;
+    queuedRemoteRef.current = null;
+    setPendingConflict(null);
+    baseDataRef.current = null;
+    remoteRevisionRef.current = null;
   }
 
   async function signIn(email, password) {
@@ -338,6 +514,11 @@ export function useCloudSync(data, setData) {
     setUser(null);
     setRemoteReady(false);
     setStatus("signedOut");
+    baseDataRef.current = null;
+    remoteRevisionRef.current = null;
+    pendingConflictRef.current = null;
+    queuedRemoteRef.current = null;
+    setPendingConflict(null);
   }
 
   async function resendConfirmation(email) {
@@ -356,23 +537,84 @@ export function useCloudSync(data, setData) {
   async function pullNow() {
     if (!client || !user) return;
     setStatus("syncing");
-    const { data: row, error } = await client
-      .from(TABLE)
-      .select("data, updated_at")
-      .eq("user_id", user.id)
-      .maybeSingle();
-    if (error) {
-      setStatus("error");
-      setMessage(error.message);
+    try {
+      const remote = await readRemoteState(client, user.id);
+      if (remote?.data) {
+        const merged = mergeThreeWay(
+          baseDataRef.current || remote.data,
+          latestDataRef.current,
+          remote.data,
+          "local",
+        );
+        if (merged.conflicts.length) {
+          const conflict = {
+            base: baseDataRef.current || remote.data,
+            local: latestDataRef.current,
+            remote,
+            paths: merged.conflicts,
+          };
+          pendingConflictRef.current = conflict;
+          setPendingConflict(conflict);
+          setStatus("conflict");
+          setMessage("检测到相同内容被两台设备同时修改，请选择要保留的版本。");
+          return;
+        }
+        baseDataRef.current = remote.data;
+        remoteRevisionRef.current = remote.revision;
+        latestDataRef.current = merged.value;
+        skipUploadRef.current = true;
+        setData(merged.value);
+        setLastSynced(remote.updated_at || new Date().toISOString());
+        setStatus("synced");
+        setMessage("云端更新已与本机未同步内容合并。");
+        if (JSON.stringify(merged.value) !== JSON.stringify(remote.data)) {
+          skipUploadRef.current = false;
+          setStatus("syncing");
+          await syncSnapshot(merged.value);
+        }
+        return;
+      }
+      setStatus("synced");
+      setMessage("云端目前没有已保存的数据。");
+    } catch (error) {
+      setStatus(navigator.onLine === false ? "offline" : "error");
+      setMessage(`拉取云端数据失败：${error.message}`);
+    }
+  }
+
+  async function resolveConflict(choice) {
+    const conflict = pendingConflictRef.current;
+    if (!conflict || !client || !user) return;
+    const merged = mergeThreeWay(
+      conflict.base,
+      latestDataRef.current,
+      conflict.remote.data,
+      choice,
+    );
+    remoteRevisionRef.current = conflict.remote.revision;
+    baseDataRef.current = conflict.remote.data;
+    pendingConflictRef.current = null;
+    setPendingConflict(null);
+    latestDataRef.current = merged.value;
+    skipUploadRef.current = true;
+    setData(merged.value);
+
+    if (choice === "remote") {
+      setLastSynced(conflict.remote.updated_at || new Date().toISOString());
+      if (JSON.stringify(merged.value) !== JSON.stringify(conflict.remote.data)) {
+        setStatus("syncing");
+        setMessage("已采用云端冲突内容，并正在保存两边互不冲突的修改。");
+        await syncSnapshot(merged.value);
+      } else {
+        setStatus("synced");
+        setMessage("已采用云端冲突内容，并保留两边互不冲突的修改。");
+      }
       return;
     }
-    if (row?.data) {
-      skipUploadRef.current = true;
-      setData((current) => mergeState(current, row.data));
-      setLastSynced(row.updated_at);
-    }
-    setStatus("synced");
-    setMessage("已从云端拉取最新数据。");
+
+    setStatus("syncing");
+    setMessage("已合并本机版本，正在保存到云端。");
+    await syncSnapshot(merged.value);
   }
 
   return {
@@ -382,6 +624,7 @@ export function useCloudSync(data, setData) {
     status,
     message,
     lastSynced,
+    pendingConflict,
     saveConfig,
     clearConfig,
     signIn,
@@ -389,5 +632,6 @@ export function useCloudSync(data, setData) {
     signOut,
     resendConfirmation,
     pullNow,
+    resolveConflict,
   };
 }

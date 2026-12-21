@@ -18,8 +18,9 @@ import {
   getWorkbenchStart,
   isWithinWeekOf,
 } from "../lib/date";
+import { getTrackedWorkItems } from "../lib/workItems";
 
-const categories = ["研究", "英语", "运动", "复盘", "生活"];
+const categories = ["研究", "英语", "竞赛", "运动", "复盘", "生活"];
 const priorities = [
   { value: "high", label: "高优先级" },
   { value: "medium", label: "中优先级" },
@@ -28,6 +29,9 @@ const priorities = [
 const toneByCategory = {
   研究: "teal",
   英语: "blue",
+  竞赛: "orange",
+  阅读: "teal",
+  博客: "blue",
   运动: "orange",
   复盘: "violet",
   生活: "neutral",
@@ -47,7 +51,8 @@ export default function Tasks({ data, setData }) {
     date: activeDate,
   });
 
-  const scopedTasks = data.tasks.filter((task) => task.date >= startDate);
+  const allWorkItems = getTrackedWorkItems(data);
+  const scopedTasks = allWorkItems.filter((task) => task.date >= startDate);
   const weekTasks = scopedTasks.filter((task) => isWithinWeekOf(task.date, activeDate));
   const completedWeek = weekTasks.filter((task) => task.done).length;
   const overdue = scopedTasks.filter((task) => task.date < activeDate && !task.done).length;
@@ -64,7 +69,7 @@ export default function Tasks({ data, setData }) {
       const priority = { high: 0, medium: 1, low: 2 };
       return priority[a.priority] - priority[b.priority] || a.time.localeCompare(b.time);
     });
-  }, [data.tasks, startDate, filter, activeDate]);
+  }, [data.tasks, data.readingBlog?.plans, startDate, filter, activeDate]);
 
   const groupedTasks = useMemo(() => {
     const groups = new Map();
@@ -97,6 +102,12 @@ export default function Tasks({ data, setData }) {
       tasks: current.tasks.map((task) =>
         task.id === id ? { ...task, done: !task.done, completedAt: Date.now() } : task,
       ),
+      readingBlog: {
+        ...current.readingBlog,
+        plans: (current.readingBlog?.plans || []).map((plan) =>
+          `reading:${plan.id}` === id ? { ...plan, done: !plan.done } : plan,
+        ),
+      },
     }));
   }
 
@@ -104,6 +115,12 @@ export default function Tasks({ data, setData }) {
     setData((current) => ({
       ...current,
       tasks: current.tasks.filter((task) => task.id !== id),
+      readingBlog: {
+        ...current.readingBlog,
+        plans: (current.readingBlog?.plans || []).filter(
+          (plan) => `reading:${plan.id}` !== id,
+        ),
+      },
     }));
   }
 
@@ -132,7 +149,7 @@ export default function Tasks({ data, setData }) {
         />
         <StatBlock
           label="待处理"
-          value={`${data.tasks.filter((task) => !task.done).length} 项`}
+          value={`${scopedTasks.filter((task) => !task.done).length} 项`}
           hint={overdue ? `含 ${overdue} 项过期任务` : "没有过期任务"}
           icon={Clock3}
           accent="orange"

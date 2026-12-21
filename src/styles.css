@@ -4147,7 +4147,9 @@ p {
 
 .modal-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 8px;
   padding: 13px 20px 18px;
   border-top: 1px solid var(--line);
 }
@@ -4241,6 +4243,98 @@ p {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.cloud-conflict-panel,
+.cloud-backup-section {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid #e0e7e2;
+  border-radius: 6px;
+}
+
+.cloud-conflict-panel {
+  background: #fff8f4;
+  border-color: #ecd7ca;
+}
+
+.cloud-conflict-panel > div:first-child strong,
+.cloud-backup-section h3 {
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.cloud-conflict-panel p,
+.cloud-backup-section p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.cloud-conflict-panel ul {
+  margin: 10px 0;
+  padding-left: 18px;
+  color: #815b48;
+  font-size: 10px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.cloud-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cloud-backup-section {
+  background: #f8faf8;
+}
+
+.cloud-backup-section .cloud-account-actions {
+  margin-top: 10px;
+}
+
+.plan-import-list {
+  display: flex;
+  max-height: min(58vh, 520px);
+  flex-direction: column;
+  overflow: auto;
+  border-top: 1px solid #e7ece8;
+}
+
+.plan-import-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 4px;
+  border-bottom: 1px solid #e7ece8;
+  cursor: pointer;
+}
+
+.plan-import-row input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--teal);
+}
+
+.plan-import-row strong,
+.plan-import-row small {
+  display: block;
+}
+
+.plan-import-row strong {
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.plan-import-row small {
+  margin-top: 3px;
+  color: var(--muted-2);
+  font-size: 9px;
 }
 
 .cloud-config-details {

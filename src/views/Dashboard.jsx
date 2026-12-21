@@ -28,6 +28,9 @@ import { getTrainingPlanDay } from "../lib/trainingPlan";
 const categoryTone = {
   英语: "blue",
   运动: "orange",
+  竞赛: "orange",
+  阅读: "teal",
+  博客: "blue",
   研究: "teal",
   复盘: "violet",
   生活: "neutral",

@@ -240,7 +240,7 @@ app.post("/api/plan", async (request, response) => {
   "risks": ["两个风险提醒"]
 }
 数据：${JSON.stringify(metrics).slice(0, 12000)}
-要求：任务具体、单日总量克制、兼顾每日口语/外刊、运动和复盘；不要虚构用户数据。
+要求：任务具体、单日总量克制、兼顾每日口语/外刊、运动和复盘；根据 competitions 中的状态、比赛日期和备赛阶段加入真实竞赛任务，不能只泛泛写“准备竞赛”；不要虚构用户数据。
 如果 examPlanningEnabled 为 false，不要生成任何雅思、四六级、考试专项或考试词汇任务；考试模块只保留为日志中的预留状态。
 `.trim();
 

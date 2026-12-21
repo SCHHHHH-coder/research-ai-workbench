@@ -1,5 +1,6 @@
 import {
   dayIndex,
+  fromISODate,
   getActiveDate,
   getWeekDates,
   getWorkbenchStart,
@@ -8,11 +9,52 @@ import {
   toISODate,
 } from "./date";
 import { TRAINING_PLAN } from "./trainingPlan";
+import { getTrackedWorkItems } from "./workItems";
+
+function addCompetitionTasks(data, weekStart, week) {
+  const active = (data.competitions || []).filter(
+    (competition) =>
+      competition.status !== "已结束" &&
+      competition.plan?.startDate &&
+      competition.plan?.weeks?.length,
+  );
+  const targetStart = fromISODate(weekStart).getTime();
+  const targetEnd = targetStart + 6 * 86_400_000;
+  const dayOffsets = [0, 2, 5];
+
+  active.forEach((competition, index) => {
+    const planStart = fromISODate(competition.plan.startDate).getTime();
+    if (targetEnd < planStart) return;
+    const weekIndex = Math.max(
+      0,
+      Math.floor((targetStart - planStart) / (7 * 86_400_000)),
+    );
+    const phase = competition.plan.weeks[weekIndex];
+    if (!phase) return;
+
+    const day = week[dayOffsets[index % dayOffsets.length]];
+    day.tasks.push(
+      `竞赛备赛 · ${competition.shortName || competition.name}：${phase.title}（${phase.output}）`,
+    );
+  });
+
+  const unplanned = (data.competitions || []).filter(
+    (competition) =>
+      competition.status !== "已结束" &&
+      competition.competitionDate >= weekStart &&
+      !competition.plan,
+  );
+  for (const competition of unplanned.slice(0, 3)) {
+    week[2].tasks.push(
+      `竞赛准备 · ${competition.shortName || competition.name}：确认本周训练重点和官方要求`,
+    );
+  }
+}
 
 export function calculateMetrics(data) {
   const startDate = getWorkbenchStart(data.workspace);
   const activeDate = getActiveDate(data.workspace);
-  const currentTasks = data.tasks.filter(
+  const currentTasks = getTrackedWorkItems(data).filter(
     (task) => task.date >= startDate && isWithinWeekOf(task.date, activeDate),
   );
   const completedTasks = currentTasks.filter((task) => task.done);
@@ -90,7 +132,7 @@ function pickStudyTask(data) {
   const startDate = getWorkbenchStart(data.workspace);
   const activeDate = getActiveDate(data.workspace);
   return (
-    data.tasks.find(
+    getTrackedWorkItems(data).find(
       (task) =>
         !task.done &&
         task.date >= startDate &&
@@ -125,6 +167,7 @@ export function buildLocalPlan(data) {
   );
 
   const trainingByDay = Object.fromEntries(TRAINING_PLAN.map((day) => [day.day, day]));
+  const weekStart = toISODate(startOfNextWeek(fromISODate(metrics.activeDate)));
   const week = [
     {
       day: "周一",
@@ -191,11 +234,27 @@ export function buildLocalPlan(data) {
       tasks: ["完全休息", "口语 15 分钟 + 外刊精读 1 篇", "记录本周三个有效动作"],
     },
   ];
+  addCompetitionTasks(data, weekStart, week);
+
+  const competitionFocus = (data.competitions || []).filter(
+    (competition) =>
+      competition.status !== "已结束" &&
+      competition.competitionDate &&
+      competition.competitionDate >= metrics.activeDate,
+  );
+  if (competitionFocus.length) {
+    focus.push(
+      `纳入${competitionFocus
+        .slice(0, 3)
+        .map((competition) => competition.shortName || competition.name)
+        .join("、")}备赛节奏，按对应阶段安排专项任务`,
+    );
+  }
 
   return {
     source: "local",
     generatedAt: new Date().toISOString(),
-    weekOf: toISODate(startOfNextWeek()),
+    weekOf: weekStart,
     summary: `本周任务完成率 ${metrics.taskRate}%，英语累计 ${englishGap} 分钟，完成 ${metrics.workoutSessions} 次运动。下周应以“${metrics.examPlanningEnabled ? `${weakSection}补强 + ` : ""}单线程推进研究任务 + 每日英语习惯 + 稳定运动”为主线，任务量保持克制。`,
     focus,
     week,

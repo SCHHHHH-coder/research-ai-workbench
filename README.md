@@ -69,6 +69,8 @@ DEEPSEEK_MODEL=deepseek-chat
 
 登录后，工作台会自动上传本地数据，并通过 Supabase Realtime 拉取其他设备的更新。
 
+云同步使用数据库 revision 检测并发写入。互不冲突的记录会自动合并；同一内容在多台设备被同时修改时，会暂停同步并让用户选择本机或云端冲突字段，同时保留其他可合并修改。云同步窗口也提供工作台 JSON 备份导出和恢复。
+
 ## 公网部署
 
 项目包含 `render.yaml`，可部署到 Render Web Service：

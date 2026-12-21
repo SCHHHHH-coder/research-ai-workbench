@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Cloud,
   Copy,
@@ -8,6 +8,8 @@ import {
   UserPlus,
 } from "lucide-react";
 import { CLOUD_SYNC_SQL } from "../hooks/useCloudSync";
+import { createInitialData } from "../lib/data";
+import { makeBackup, readBackupContents } from "../lib/backup";
 import { Field, Modal, Pill } from "./ui";
 import { formatShortDateTime } from "../lib/date";
 
@@ -16,6 +18,8 @@ const statusLabel = {
   signedOut: "未登录",
   syncing: "同步中",
   synced: "已同步",
+  conflict: "需要处理冲突",
+  offline: "网络离线",
   error: "同步异常",
 };
 
@@ -24,10 +28,12 @@ const statusTone = {
   signedOut: "neutral",
   syncing: "blue",
   synced: "teal",
+  conflict: "danger",
+  offline: "danger",
   error: "danger",
 };
 
-export default function CloudSyncModal({ open, onClose, cloud }) {
+export default function CloudSyncModal({ open, onClose, cloud, data, setData }) {
   const [configForm, setConfigForm] = useState({
     url: cloud.config?.url || "",
     anonKey: cloud.config?.anonKey || "",
@@ -36,6 +42,7 @@ export default function CloudSyncModal({ open, onClose, cloud }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const backupInputRef = useRef(null);
 
   useEffect(() => {
     if (!open) return;
@@ -89,6 +96,36 @@ export default function CloudSyncModal({ open, onClose, cloud }) {
     window.setTimeout(() => setCopied(false), 1600);
   }
 
+  function exportBackup() {
+    const contents = JSON.stringify(makeBackup(data), null, 2);
+    const blob = new Blob([contents], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `research-workbench-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function importBackup(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setError("");
+    try {
+      const backup = JSON.parse(await file.text());
+      if (backup?.format === "research-ai-workbench" && backup.version > 1) {
+        throw new Error("此备份由更新版本的工作台导出，请先更新工作台再恢复。");
+      }
+      const restored = readBackupContents(backup, createInitialData());
+      if (!window.confirm("恢复备份会替换当前设备的工作台数据。确定继续吗？")) return;
+      setData(restored);
+      setError("");
+    } catch (importError) {
+      setError(`恢复失败：${importError.message}`);
+    }
+  }
+
   return (
     <Modal
       open={open}
@@ -122,6 +159,37 @@ export default function CloudSyncModal({ open, onClose, cloud }) {
 
       {cloud.message ? <div className="inline-message">{cloud.message}</div> : null}
       {error ? <div className="inline-message cloud-error">{error}</div> : null}
+
+      {cloud.pendingConflict ? (
+        <section className="cloud-conflict-panel">
+          <div>
+            <strong>两台设备改动了相同内容</strong>
+            <p>互不冲突的修改已经合并。请选择下列冲突内容采用哪个版本：</p>
+          </div>
+          <ul>
+            {cloud.pendingConflict.paths.slice(0, 6).map((path) => (
+              <li key={path}>{path}</li>
+            ))}
+          </ul>
+          <div className="cloud-conflict-actions">
+            <button
+              className="button button-primary"
+              type="button"
+              onClick={() => cloud.resolveConflict("local")}
+            >
+              保留并同步本机修改
+            </button>
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => cloud.resolveConflict("remote")}
+            >
+              使用云端冲突内容
+            </button>
+          </div>
+          <p>选择云端后，也会继续保留并同步两边互不冲突的修改。</p>
+        </section>
+      ) : null}
 
       {!cloud.configured ? (
         <>
@@ -290,6 +358,32 @@ export default function CloudSyncModal({ open, onClose, cloud }) {
           </form>
         </details>
       ) : null}
+
+      <section className="cloud-backup-section">
+        <div>
+          <h3>本地备份</h3>
+          <p>导出工作台记录，或从 JSON 备份恢复当前设备。备份文件不包含登录凭据。</p>
+        </div>
+        <div className="cloud-account-actions">
+          <button className="button button-secondary" type="button" onClick={exportBackup}>
+            导出备份
+          </button>
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={() => backupInputRef.current?.click()}
+          >
+            从备份恢复
+          </button>
+          <input
+            ref={backupInputRef}
+            className="visually-hidden"
+            type="file"
+            accept="application/json,.json"
+            onChange={importBackup}
+          />
+        </div>
+      </section>
     </Modal>
   );
 }
